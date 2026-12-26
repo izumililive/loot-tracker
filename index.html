@@ -21,25 +21,26 @@ small,.m{color:var(--mute)}pre{white-space:pre-wrap;background:var(--card);paddi
 // Впишите свои значения из Supabase
 const SUPABASE_URL='https://eferkutqahdzjxyczslu.supabase.co';
 const SUPABASE_KEY='sb_publishable_AIXKXM3NgGX5cpzufpQMhQ_SXbVmfTy';
-const CL={'Воин':['Arms','Fury','Protection'],'Охотник':['Beast Mastery','Marksmanship','Survival'],'Жрец':['Discipline','Holy','Shadow'],'Маг':['Arcane','Fire','Frost'],'Монах':['Windwalker','Mistweaver','Brewmaster'],'DH':['Havoc','Vengeance','Devourer'],'Дракон':['Devastation','Preservation','Augmentation'],'Паладин':['Retribution','Holy','Protection'],'Рога':['Assassination','Outlaw','Subtlety'],'Шаман':['Elemental','Enhancement','Restoration'],'Лок':['Affliction','Demonology','Destruction'],'Друид':['Balance','Feral','Guardian','Restoration'],'DK':['Blood','Frost','Unholy']};
+const CL={'Warrior':['Arms','Fury','Protection'],'Hunter':['Beast Mastery','Marksmanship','Survival'],'Priest':['Discipline','Holy','Shadow'],'Mage':['Arcane','Fire','Frost'],'Monk':['Windwalker','Mistweaver','Brewmaster'],'DH':['Havoc','Vengeance','Devourer'],'Evoker':['Devastation','Preservation','Augmentation'],'Paladin':['Retribution','Holy','Protection'],'Rogue':['Assassination','Outlaw','Subtlety'],'Shaman':['Elemental','Enhancement','Restoration'],'Warlock':['Affliction','Demonology','Destruction'],'Druid':['Balance','Feral','Guardian','Restoration'],'DK':['Blood','Frost','Unholy']};
 const REQ={'premium pl':4,'advanced pl':2,'deluxe 10':4,'deluxe 20':6};
 const HOW={self:'забрал сам',trade:'получил через трейд',extra:'доп лут',declined:'отказался'};
 const SL=['Двуручка','Одноручка','Оффхэнд','Тринкет','Кольцо','Шея','Голова','Плечо','Спина','Грудь','Запястья','Руки','Пояс','Ноги','Ступни','Омнитокен'];
 const TOK=['Голова','Плечо','Грудь','Руки','Ноги'];
 const sp=(cs,some={})=>cs.split(' ').flatMap(c=>CL[c].map(x=>c+':'+x)).concat(Object.entries(some).flatMap(([c,v])=>v.split(' ').map(x=>c+':'+x)));
 const WEAP={
-'Двуручка':sp('Охотник Жрец Маг Лок Дракон Друид Монах DK',{'Воин':'Arms Fury','Паладин':'Retribution','Шаман':'Elemental Restoration'}),
-'Одноручка':sp('Жрец Маг Лок Дракон Монах Рога Шаман DH',{'Воин':'Fury Protection','Паладин':'Holy Protection',DK:'Frost','Друид':'Balance Restoration'}),
-'Оффхэнд':sp('Жрец Маг Лок Дракон Шаман',{'Воин':'Protection','Паладин':'Holy Protection','Друид':'Balance Restoration','Монах':'Mistweaver'})};
+'Двуручка':sp('Hunter Priest Mage Warlock Evoker Druid Monk DK',{'Warrior':'Arms Fury','Paladin':'Retribution','Shaman':'Elemental Restoration'}),
+'Одноручка':sp('Priest Mage Warlock Evoker Monk Rogue Shaman DH',{'Warrior':'Fury Protection','Paladin':'Holy Protection',DK:'Frost','Druid':'Balance Restoration'}),
+'Оффхэнд':sp('Priest Mage Warlock Evoker Shaman',{'Warrior':'Protection','Paladin':'Holy Protection','Druid':'Balance Restoration','Monk':'Mistweaver'})};
 const BOSSES=8;
 const fresh=()=>({stage:'count',gid:null,count:0,players:[],draft:{},boss:0,sel:0,item:'',rec:[],skip:[]});
 let S=fresh(),past=[],note='',user=null,login=false,sig='';
 const save=()=>{};
 const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const OLD={'Воин':'Warrior','Охотник':'Hunter','Жрец':'Priest','Маг':'Mage','Монах':'Monk','Дракон':'Evoker','Паладин':'Paladin','Рога':'Rogue','Шаман':'Shaman','Лок':'Warlock','Друид':'Druid'};
 const byId=(a,b)=>a.id-b.id;
 async function load(){const{data,error}=await db.from('groups').select('*,players(*),records(*),skips(*)').order('id',{ascending:false});
 if(error){note='Нет связи с базой: '+error.message;return}
-const all=data.map(g=>{const players=g.players.sort(byId).map(x=>({...x,id:x.pid,row:x.id})),at=id=>players.findIndex(x=>x.row===id);
+const all=data.map(g=>{const players=g.players.sort(byId).map(x=>({...x,class:OLD[x.class]||x.class,id:x.pid,row:x.id})),at=id=>players.findIndex(x=>x.row===id);
 return{gid:g.id,count:g.size,players,rec:g.records.sort(byId).map(x=>({...x,p:at(x.player_id)})),skip:g.skips.map(x=>x.boss+':'+at(x.player_id))}});
 const cur=all[0]||fresh();past=all.slice(1);
 if(cur.gid!==S.gid){S=fresh();S.stage=cur.gid?'boss':'count'}
@@ -53,7 +54,7 @@ function ask(label,type,ok){el('p',label);const i=el('input','');i.type=type;i.s
 const go=async()=>{await ok(i.value.trim());draw()};i.onkeydown=e=>{if(e.key==='Enter')go()};el('button','Дальше').onclick=go;i.focus()}
 function report(run){return run.players.map((p,i)=>{const mine=run.rec.filter(r=>r.p===i),main=mine.filter(r=>r.how!=='extra'),ex=mine.filter(r=>r.how==='extra');
 const num=a=>a.length?a.map((v,n)=>`${n+1}. ${v}`):['—'];
-return[`(${p.tag}) (${p.spec}) ${p.id||p.name}`,main.length>=REQ[p.tag]?'Собран:':'Не собран:',...num(main.map(r=>`${r.item} - Босс ${r.boss+1}, ${HOW[r.how]}`)),'','Доп лут:',...num(ex.map(r=>`${r.item} - Босс ${r.boss+1}`))].join('\n')}).join('\n\n')}
+return[`(${p.tag}) (${p.class} ${p.spec}) ${p.id||p.name}`,main.length>=REQ[p.tag]?'Собран:':'Не собран:',...num(main.map(r=>`${r.item} - Босс ${r.boss+1}, ${HOW[r.how]}`)),'','Доп лут:',...num(ex.map(r=>`${r.item} - Босс ${r.boss+1}`))].join('\n')}).join('\n\n')}
 const to=s=>()=>{S.stage=s};
 function form(){const d=S.draft;el('h2',`Персонаж ${S.players.length+1} из ${S.count}`);
 const field=(label,tag)=>{const l=el('label',label);return el(tag,'',l)};
