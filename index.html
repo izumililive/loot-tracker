@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Учёт добычи с боссов</title>
+<meta name="claude:search" content="Учёт добычи с рейдовых боссов World of Warcraft. Состав группы, метки prem/adv/d10/d20, отметки по слотам и итоговый отчёт по каждому персонажу. Loot tracker.">
+<style>
+:root{color-scheme:light;--bg:#eef0f4;--card:#fff;--ink:#1d2030;--mute:#5d6377;--line:#cdd1dd;--epic:#7b2fc4;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#151722;--card:#20232f;--ink:#e8e9f0;--mute:#9da2b6;--line:#3a3e50;--epic:#b77bf0}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#151722;--card:#20232f;--ink:#e8e9f0;--mute:#9da2b6;--line:#3a3e50;--epic:#b77bf0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:16px}
+h1{font-size:1.3rem;color:var(--epic)}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+button{cursor:pointer;text-align:left}button:hover,button:focus-visible{border-color:var(--epic)}
+input,select{display:block;width:100%;box-sizing:border-box;margin:4px 0 10px}select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px}label{display:block}button[aria-pressed=true]{background:var(--epic);border-color:var(--epic);color:var(--bg)}
+.g{display:grid;gap:8px;margin:12px 0}.c2{grid-template-columns:1fr 1fr}
+small,.m{color:var(--mute)}pre{white-space:pre-wrap;background:var(--card);padding:12px;border-radius:6px;font:inherit}
+</style></head><body><main><h1>Учёт добычи с боссов</h1><div id="app"></div><section id="live"></section></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const CL={'Warrior':['Arms','Fury','Protection'],'Hunter':['Beast Mastery','Marksmanship','Survival'],'Priest':['Discipline','Holy','Shadow'],'Mage':['Arcane','Fire','Frost'],'Monk':['Windwalker','Mistweaver','Brewmaster'],'DH':['Havoc','Vengeance','Devourer'],'Evoker':['Devastation','Preservation','Augmentation'],'Paladin':['Retribution','Holy','Protection'],'Rogue':['Assassination','Outlaw','Subtlety'],'Shaman':['Elemental','Enhancement','Restoration'],'Warlock':['Affliction','Demonology','Destruction'],'Druid':['Balance','Feral','Guardian','Restoration'],'DK':['Blood','Frost','Unholy']};
+const REQ={'premium pl':4,'advanced pl':2,'deluxe 10':4,'deluxe 20':6};
+const HOW={self:'забрал сам',trade:'получил через трейд',extra:'доп лут',declined:'отказался'};
+const SL=['Двуручка','Одноручка','Оффхэнд','Тринкет','Кольцо','Шея','Голова','Плечо','Спина','Грудь','Запястья','Руки','Пояс','Ноги','Ступни','Омнитокен'];
+const TOK=['Голова','Плечо','Грудь','Руки','Ноги'];
+const sp=(cs,some={})=>cs.split(' ').flatMap(c=>CL[c].map(x=>c+':'+x)).concat(Object.entries(some).flatMap(([c,v])=>v.split(' ').map(x=>c+':'+x)));
+const WEAP={
+'Двуручка':sp('Hunter Priest Mage Warlock Evoker Druid Monk DK',{'Warrior':'Arms Fury','Paladin':'Retribution','Shaman':'Elemental Restoration'}),
+'Одноручка':sp('Priest Mage Warlock Evoker Monk Rogue Shaman DH',{'Warrior':'Fury Protection','Paladin':'Holy Protection',DK:'Frost','Druid':'Balance Restoration'}),
+'Оффхэнд':sp('Priest Mage Warlock Evoker Shaman',{'Warrior':'Protection','Paladin':'Holy Protection','Druid':'Balance Restoration','Monk':'Mistweaver'})};
+const BOSSES=8;
+const fresh=()=>({stage:'count',gid:null,count:0,players:[],draft:{},boss:0,sel:0,item:'',rec:[],skip:[]});
+let S=fresh(),past=[],note='',user=null,login=false,sig='';
+const save=()=>{};
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const OLD={'Воин':'Warrior','Охотник':'Hunter','Жрец':'Priest','Маг':'Mage','Монах':'Monk','Дракон':'Evoker','Паладин':'Paladin','Рога':'Rogue','Шаман':'Shaman','Лок':'Warlock','Друид':'Druid'};
+const byId=(a,b)=>a.id-b.id;
+async function load(){const{data,error}=await db.from('groups').select('*,players(*),records(*),skips(*)').order('id',{ascending:false});
+if(error){note='Нет связи с базой: '+error.message;return}
+const all=data.map(g=>{const players=g.players.sort(byId).map(x=>({...x,class:OLD[x.class]||x.class,id:x.pid,row:x.id})),at=id=>players.findIndex(x=>x.row===id);
+return{gid:g.id,count:g.size,players,rec:g.records.sort(byId).map(x=>({...x,p:at(x.player_id)})),skip:g.skips.map(x=>x.boss+':'+at(x.player_id))}});
+const cur=all[0]||fresh();past=all.slice(1);
+if(cur.gid!==S.gid){S=fresh();S.stage=cur.gid?'boss':'count'}
+Object.assign(S,{gid:cur.gid,count:cur.count,players:cur.players,rec:cur.rec,skip:cur.skip});
+if(!['count','history'].includes(S.stage)){if(S.players.length<S.count)S.stage='name';else if(S.stage==='name')S.stage='boss'}}
+async function write(q){const{error}=await q;if(error)note='Не сохранено: '+error.message;await load();return !error}
+const app=document.getElementById('app');
+function el(tag,text,parent=app,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function btns(list,cls=''){const g=el('div','',app,'g '+cls);list.forEach(([t,f])=>el('button',t,g).onclick=async()=>{note='';await f();draw()})}
+function ask(label,type,ok){el('p',label);const i=el('input','');i.type=type;i.setAttribute('aria-label',label);
+const go=async()=>{await ok(i.value.trim());draw()};i.onkeydown=e=>{if(e.key==='Enter')go()};el('button','Дальше').onclick=go;i.focus()}
+function report(run){return run.players.map((p,i)=>{const mine=run.rec.filter(r=>r.p===i),main=mine.filter(r=>r.how!=='extra'),ex=mine.filter(r=>r.how==='extra');
+const num=a=>a.length?a.map((v,n)=>`${n+1}. ${v}`):['—'];
+return[`(${p.tag}) (${p.class} ${p.spec}) ${p.id||p.name}`,main.length>=REQ[p.tag]?'Собран:':'Не собран:',...num(main.map(r=>`${r.item} - Босс ${r.boss+1}, ${HOW[r.how]}`)),'','Доп лут:',...num(ex.map(r=>`${r.item} - Босс ${r.boss+1}`))].join('\n')}).join('\n\n')}
+const to=s=>()=>{S.stage=s};
+function form(){const d=S.draft;el('h2',`Персонаж ${S.players.length+1} из ${S.count}`);
+const field=(label,tag)=>{const l=el('label',label);return el(tag,'',l)};
+const input=(label,key)=>{const i=field(label,'input');i.value=d[key]||'';i.maxLength=40;i.oninput=()=>{d[key]=i.value;save()};return i};
+const pick=(label,key,list,box,after)=>{box.textContent='';el('p',label,box);const g=el('div','',box,'g c2');list.forEach(v=>{const x=el('button',v,g);x.setAttribute('aria-pressed',d[key]===v);x.onclick=()=>{d[key]=v;g.querySelectorAll('button').forEach(y=>y.setAttribute('aria-pressed',y===x));save();if(after)after()}})};
+const first=input('🆔 id','id');input('✏️ Имя','name');
+const tags=el('div',''),classes=el('div',''),specBox=el('div','');
+const specs=()=>pick('🎯 Специализация','spec',CL[d.class]||[],specBox);
+pick('🏷 Тип рейда','tag',Object.keys(REQ),tags);
+pick('⚔️ Класс','class',Object.keys(CL),classes,()=>{if(!(CL[d.class]||[]).includes(d.spec))d.spec='';specs();save()});
+if(d.class)specs();
+const msg=el('p','',app,'m');msg.setAttribute('role','alert');
+el('button','💾 Сохранить персонажа').onclick=async()=>{const id=(d.id||'').trim(),name=(d.name||'').trim(),same=(a,b)=>String(a||'').toLowerCase()===b.toLowerCase();
+if(!id||!name||!d.tag||!d.class||!d.spec)msg.textContent='Заполните все поля.';
+else if(S.players.some(x=>same(x.id,id)||same(x.name,name)))msg.textContent='Такой id или имя уже есть в группе.';
+else{if(await write(db.from('players').insert({group_id:S.gid,pid:id,name,tag:d.tag,class:d.class,spec:d.spec})))S.draft={};draw()}};
+first.focus()}
+const live=document.getElementById('live');
+function panel(){live.textContent='';if(!S.gid||(user&&S.stage==='done'))return;const text=report(S);el('h2','📦 Полученная добыча',live);
+const b=el('button','📋 Скопировать',live),m=el('span','',live,'m');m.setAttribute('role','status');
+b.onclick=()=>navigator.clipboard.writeText(text).then(()=>{m.textContent=' Скопировано'},()=>{m.textContent=' Выделите текст и скопируйте вручную'});
+el('pre',text,live)}
+function draw(){panel();app.textContent='';if(note)el('p',note,app,'m').setAttribute('role','status');
+const st=S.stage,p=S.players[S.sel],d=S.draft;
+if(!user){viewer();return}
+if(st==='count'){const set=async v=>{const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=40){note='';if(await write(db.from('groups').insert({size:n}))){S.stage='name';S.draft={}}}else note='Введите число от 1 до 40.'};
+ask('👥 Сколько персонажей получают добычу? (1–40)','number',set);
+if(past.length)btns([['📊 Прошлые группы ('+past.length+')',to('history')]])}
+else if(['name','class','spec','tag'].includes(st))form();
+else if(st==='history'){el('p','Прошлые группы, новые сверху');past.forEach((r,i)=>{el('pre',report(r));btns([['🗑 Удалить эту группу',async()=>{if(S.del===i){await write(db.from('groups').delete().eq('id',past[i].gid));delete S.del}else{S.del=i;note='Нажмите «Удалить» ещё раз для подтверждения.'}}]])});btns([['🔙 Назад',()=>{delete S.del;S.stage=S.players.length?'done':'count'}]])}
+else if(st==='done'){el('pre',report(S));btns([['📋 Скопировать отчёт',()=>{const t=report(S);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{note='Отчёт скопирован.';draw()},()=>{note='Не удалось скопировать. Выделите текст отчёта вручную.';draw()})}],['⬅️ Вернуться к последнему боссу',()=>{S.boss=BOSSES-1;S.stage='boss'}],['📊 Прошлые группы',to('history')],['🔄 Новая группа',()=>{S.stage='count'}]])}
+else{el('h2',`👹 Босс ${S.boss+1} из ${BOSSES}`);
+if(st==='boss'){const here=S.rec.filter(r=>r.boss===S.boss);
+btns(S.players.map((x,i)=>{const got=here.filter(r=>r.p===i).map(r=>`${r.item} (${HOW[r.how]})`).join(', ');const skipped=S.skip.includes(S.boss+':'+i);return[`${got?'✅ ':skipped?'⏭️ ':''}${x.name} [${x.tag}]: ${got||(skipped?'пропуск':'—')}`,()=>{S.sel=i;S.stage='items'}]}));
+const nav=[[here.length?'➡️ Следующий босс':'⏭️ Пропустить босса',()=>{S.boss++;if(S.boss>=BOSSES){S.boss=BOSSES-1;S.stage='done'}}]];
+if(S.boss)nav.push(['⬅️ Предыдущий босс',()=>{S.boss--}]);
+if(here.length)nav.push(['↩️ Отменить последнюю запись',()=>{return write(db.from('records').delete().eq('id',here[here.length-1].id))}]);
+nav.push(['🔄 Начать заново с новой группой',()=>{S.stage='count'}]);btns(nav)}
+else{el('p',`👤 ${p.name}: ${p.class}, ${p.spec}`,app,'m');
+if(st==='items'){el('p','Что получил с босса?');btns(SL.filter(n=>!WEAP[n]||WEAP[n].includes(p.class+':'+p.spec)).map(n=>[n,()=>{S.item=n;S.stage=TOK.includes(n)?'token':'method'}]),'c2');
+btns([['⏭️ Ничего не получил',()=>{S.stage='boss';return write(db.from('skips').upsert({group_id:S.gid,player_id:p.row,boss:S.boss},{ignoreDuplicates:true}))}],['🔙 Назад',to('boss')]])}
+else if(st==='token'){el('p','📦 '+S.item+': это токен?');btns([['🪙 Да, токен',()=>{S.item+=' (токен)';S.stage='method'}],['Нет',to('method')],['🔙 Назад',to('items')]])}
+else{el('p','📦 '+S.item+': каким способом?');btns([...Object.entries(HOW).map(([k,v])=>[{self:'✅ ',trade:'🤝 ',extra:'🎁 ',declined:'❌ '}[k]+v[0].toUpperCase()+v.slice(1),()=>{S.stage='boss';return write(db.from('records').insert({group_id:S.gid,player_id:p.row,boss:S.boss,item:S.item,how:k}))}]),['🔙 Назад',()=>{S.item=S.item.replace(' (токен)','');S.stage=TOK.includes(S.item)?'token':'items'}]])}}}}
+function viewer(){if(login){const f=(label,type)=>{const l=el('label',label),i=el('input','',l);i.type=type;return i};
+const mail=f('Почта','email'),pass=f('Пароль','password');
+btns([['🔑 Войти',async()=>{const{error}=await db.auth.signInWithPassword({email:mail.value.trim(),password:pass.value});if(error)note='Не удалось войти: проверьте почту и пароль.';else{user=true;login=false;await load()}}],['🔙 Назад',()=>{login=false}]]);return}
+if(!S.gid)el('p','Групп пока нет.');
+past.forEach(r=>{const x=el('details','');el('summary','Группа №'+r.gid,x);el('pre',report(r),x)});
+btns([['🔑 Войти, чтобы отмечать лут',()=>{login=true}]])}
+async function poll(){await load();const now=JSON.stringify([S.gid,S.players,S.rec,S.skip,past,note]);
+if(now!==sig&&!login&&(!user||!['name','count'].includes(S.stage)||!sig)){draw()}else if(now!==sig)panel();sig=now}
+db.auth.getSession().then(async({data})=>{user=!!data.session;await poll();draw();setInterval(poll,10000);let t;db.channel('loot').on('postgres_changes',{event:'*',schema:'public'},()=>{clearTimeout(t);t=setTimeout(poll,300)}).subscribe()});
+</script></body></html>
